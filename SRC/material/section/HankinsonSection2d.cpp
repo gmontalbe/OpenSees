@@ -20,6 +20,14 @@
 //   section HankinsonSection2d $secTag -paramHankinson $matTag \
 //       -param F0 19.1 14.18  -param K0 24460. 19640.  -param K1 462. 739. \
 //       <-codes P Vy> <-signRule rotating|fixed> <-resync 1> <-gcap 10.0> <-dtol 1e-10>
+//       <-checkStrain eps> <-noCheck>
+//
+// Guards: every -param name must be bound on the material (setParameter),
+// otherwise no section is created. The material is then self-checked on
+// private copies (see checkMaterial()): a parameter change must take effect
+// on the current branch, and re-pushing unchanged values must not alter the
+// material's history. -checkStrain sets the probe strain scale (default:
+// estimated from the material's yield strain); -noCheck skips the check.
 
 #include <HankinsonSection2d.h>
 
@@ -34,6 +42,7 @@
 #include <math.h>
 #include <float.h>
 #include <string.h>
+#include <cmath>
 
 // ---------------------------------------------------------------------
 // Tcl/Python parser
@@ -94,6 +103,8 @@ OPS_HankinsonSection2d()
     int signRule = HankinsonSection2d::SIGN_ROTATING;
     double gcap = 10.0, dtol = 1.0e-10;
     bool resync = true;
+    bool doCheck = true;
+    double checkStrain = 0.0;
 
     std::vector<std::string> parNames;
     std::vector<double> val0, val90;
@@ -144,6 +155,14 @@ OPS_HankinsonSection2d()
                 return 0;
             }
             resync = (iv != 0);
+        } else if (strcmp(flag, "-noCheck") == 0) {
+            doCheck = false;
+        } else if (strcmp(flag, "-checkStrain") == 0) {
+            numData = 1;
+            if (OPS_GetDoubleInput(&numData, &checkStrain) != 0 || checkStrain <= 0.0) {
+                opserr << "WARNING invalid -checkStrain value (want a positive strain)" << endln;
+                return 0;
+            }
         } else if (strcmp(flag, "-param") == 0) {
             if (OPS_GetNumRemainingInputArgs() < 3) {
                 opserr << "WARNING -param needs name, val0 and val90" << endln;
@@ -187,9 +206,30 @@ OPS_HankinsonSection2d()
     for (size_t i = 0; i < parNames.size(); i++)
         nameptrs[i] = parNames[i].c_str();
 
-    return new HankinsonSection2d(tag, *mat, (int)parNames.size(), &nameptrs[0],
-                                 &val0[0], &val90[0], code1, code2,
-                                 signRule, resync, gcap, dtol);
+    HankinsonSection2d *theSection =
+        new HankinsonSection2d(tag, *mat, (int)parNames.size(), &nameptrs[0],
+                               &val0[0], &val90[0], code1, code2,
+                               signRule, resync, gcap, dtol);
+
+    if (!theSection->parametersBound()) {
+        opserr << "WARNING section HankinsonSection2d " << tag
+               << ": uniaxialMaterial " << matTag << " (" << mat->getClassType()
+               << ") cannot bind every -param name -- section not created" << endln;
+        delete theSection;
+        return 0;
+    }
+
+    if (doCheck && theSection->checkMaterial(checkStrain) != 0) {
+        opserr << "WARNING section HankinsonSection2d " << tag
+               << ": uniaxialMaterial " << matTag << " (" << mat->getClassType()
+               << ") failed the parameter-update self-check -- section not created"
+               << " (use -noCheck to skip the check, or -checkStrain to change"
+               << " the probe strain scale)" << endln;
+        delete theSection;
+        return 0;
+    }
+
+    return theSection;
 }
 
 // ---------------------------------------------------------------------
@@ -209,6 +249,7 @@ HankinsonSection2d::HankinsonSection2d(int tag, UniaxialMaterial &mat,
   E_par(0.0), E_perp(0.0),
   numPar(nPar),
   parNames(nPar), parVal0(nPar), parVal90(nPar), parA(nPar), parB(nPar), thePar(nPar),
+  bindOK(true),
   e_t(2), q_t(2), kb_t(2, 2),
   n0_t(0.0), n1_t(0.0), delta_t(0.0), s_t(0.0), w_t(0.0), F_t(0.0), k_t(0.0),
   sigma_t(1), virgin_t(true),
@@ -236,11 +277,11 @@ HankinsonSection2d::HankinsonSection2d(int tag, UniaxialMaterial &mat,
     // Prime the sub-material at both calibration angles (harmless -- no
     // history has accumulated yet) to get E_par/E_perp, then leave it at
     // the 0-deg (alpha = 0) parameterization.
-    this->updateLaws(0.0);
+    this->updateLaws(0.0, 0.0);
     E_par = theMat->getInitialTangent();
-    this->updateLaws(1.0);
+    this->updateLaws(1.0, 0.0);
     E_perp = theMat->getInitialTangent();
-    this->updateLaws(0.0);
+    this->updateLaws(0.0, 0.0);
     theMat->revertToStart();
 
     this->revertToStart();
@@ -255,6 +296,7 @@ HankinsonSection2d::HankinsonSection2d()
   theMat(0),
   E_par(0.0), E_perp(0.0),
   numPar(0),
+  bindOK(true),
   e_t(2), q_t(2), kb_t(2, 2),
   n0_t(0.0), n1_t(0.0), delta_t(0.0), s_t(0.0), w_t(0.0), F_t(0.0), k_t(0.0),
   sigma_t(1), virgin_t(true),
@@ -283,9 +325,10 @@ HankinsonSection2d::buildInitialTangent(void)
 // Parameter binding and mutation
 // ---------------------------------------------------------------------
 
-void
+int
 HankinsonSection2d::setupParameters(void)
 {
+    bindOK = true;
     for (int i = 0; i < numPar; i++) {
         thePar[i] = Parameter();
         const char *argv[1];
@@ -295,8 +338,17 @@ HankinsonSection2d::setupParameters(void)
             opserr << "HankinsonSection2d::setupParameters -- material \""
                    << theMat->getClassType() << "\" does not support parameter \""
                    << parNames[i].c_str() << "\"" << endln;
+            bindOK = false;
         }
     }
+    return bindOK ? 0 : -1;
+}
+
+double
+HankinsonSection2d::interpParam(int i, double w) const
+{
+    double denom = parA[i] + parB[i] * w;
+    return (denom != 0.0) ? 1.0 / denom : parVal0[i];
 }
 
 // Recompute X_alpha for every bound parameter and push it into the
@@ -304,19 +356,19 @@ HankinsonSection2d::setupParameters(void)
 // be called from commitState()/revertToLastCommit()/revertToStart() -- see
 // HankinsonSection2d.h and the ASDCoupledHinge3D precedent this follows.
 void
-HankinsonSection2d::updateLaws(double w)
+HankinsonSection2d::updateLaws(double w, double sResync)
 {
-    for (int i = 0; i < numPar; i++) {
-        double denom = parA[i] + parB[i] * w;
-        double Xw = (denom != 0.0) ? 1.0 / denom : parVal0[i];
-        thePar[i].update(Xw);
-    }
+    for (int i = 0; i < numPar; i++)
+        thePar[i].update(this->interpParam(i, w));
 
     if (resyncAfterMutation) {
         // Generic "envelope changed underneath you" re-sync recipe (see
         // Pinching4Material::updateParameter): recompute the stress at the
         // strain we are already at, and commit that as the current state.
-        theMat->setTrialStrain(theMat->getStrain());
+        // Use the slip this section last fed to the material rather than
+        // theMat->getStrain(): some materials report a shifted strain
+        // (e.g. Steel02 adds sigini/E0), which would be applied twice.
+        theMat->setTrialStrain(sResync);
         theMat->commitState();
     }
 }
@@ -436,7 +488,7 @@ HankinsonSection2d::commitState(void)
 
     double wNew = n1_t * n1_t;
     double Fbefore = theMat->getStress();
-    this->updateLaws(wNew);
+    this->updateLaws(wNew, Cs);
     double Fafter = theMat->getStress();
     CexplicitErr = fabs(Fafter - Fbefore) / fmax(fabs(Fbefore), 1.0);
     Cw = wNew;
@@ -454,7 +506,7 @@ HankinsonSection2d::revertToLastCommit(void)
     sigma_t = Csigma; n0_t = Cn0; n1_t = Cn1;
     virgin_t = (Cn0 == 0.0 && Cn1 == 0.0 && Cdelta <= 0.0);
 
-    this->updateLaws(Cw);
+    this->updateLaws(Cw, Cs);
 
     return err;
 }
@@ -470,7 +522,7 @@ HankinsonSection2d::revertToStart(void)
     Cdelta = 0.0; Cs = 0.0; Cw = 0.0; CF = 0.0;
     CdeltaMax = 0.0; CexplicitErr = 0.0;
 
-    this->updateLaws(0.0);
+    this->updateLaws(0.0, 0.0);
 
     return err + this->revertToLastCommit();
 }
@@ -551,16 +603,19 @@ HankinsonSection2d::sendSelf(int cTag, Channel &theChannel)
         return res;
     }
 
-    Vector data(8 + 4 * numPar);
+    // Cs/Cw are needed by revertToLastCommit() (resync slip and committed
+    // alpha) after recvSelf().
+    Vector data(11 + 4 * numPar);
     data(0) = gcapFac; data(1) = dtolRel;
     data(2) = E_par; data(3) = E_perp;
     data(4) = Cn0; data(5) = Cn1; data(6) = Csigma;
     data(7) = Cdelta;
+    data(8) = Cs; data(9) = Cw; data(10) = CdeltaMax;
     for (int i = 0; i < numPar; i++) {
-        data(8 + 4 * i)     = parVal0[i];
-        data(8 + 4 * i + 1) = parVal90[i];
-        data(8 + 4 * i + 2) = parA[i];
-        data(8 + 4 * i + 3) = parB[i];
+        data(11 + 4 * i)     = parVal0[i];
+        data(11 + 4 * i + 1) = parVal90[i];
+        data(11 + 4 * i + 2) = parA[i];
+        data(11 + 4 * i + 3) = parB[i];
     }
     res = theChannel.sendVector(dbTag, cTag, data);
     if (res < 0) {
@@ -625,7 +680,7 @@ HankinsonSection2d::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &th
     int matClassTag = matData(0);
     int matDbTag = matData(1);
 
-    Vector data(8 + 4 * numPar);
+    Vector data(11 + 4 * numPar);
     res = theChannel.recvVector(dbTag, cTag, data);
     if (res < 0) {
         opserr << "HankinsonSection2d::recvSelf -- failed to receive Vector data\n";
@@ -635,15 +690,16 @@ HankinsonSection2d::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &th
     E_par = data(2); E_perp = data(3);
     Cn0 = data(4); Cn1 = data(5); Csigma = (int)data(6);
     Cdelta = data(7);
+    Cs = data(8); Cw = data(9); CdeltaMax = data(10);
 
     parVal0.resize(numPar); parVal90.resize(numPar);
     parA.resize(numPar); parB.resize(numPar);
     parNames.resize(numPar); thePar.resize(numPar);
     for (int i = 0; i < numPar; i++) {
-        parVal0[i] = data(8 + 4 * i);
-        parVal90[i] = data(8 + 4 * i + 1);
-        parA[i] = data(8 + 4 * i + 2);
-        parB[i] = data(8 + 4 * i + 3);
+        parVal0[i] = data(11 + 4 * i);
+        parVal90[i] = data(11 + 4 * i + 1);
+        parA[i] = data(11 + 4 * i + 2);
+        parB[i] = data(11 + 4 * i + 3);
     }
 
     if (numPar > 0) {
@@ -700,6 +756,262 @@ HankinsonSection2d::Print(OPS_Stream &s, int flag)
         s << "\talpha (deg): " << (n1_t != 0.0 || n0_t != 0.0 ?
               atan2(fabs(n1_t), fabs(n0_t)) * 180.0 / 3.14159265358979323846 : 0.0) << endln;
     }
+}
+
+// ---------------------------------------------------------------------
+// Material self-check (guards)
+// ---------------------------------------------------------------------
+//
+// This section changes the material's parameters at every commit (and
+// re-pushes the same values at every revert). That is only meaningful if
+// the material's updateParameter() leaves its committed state consistent
+// with the new values. Several materials do not, in three ways:
+//   A. derived state is stored in the committed history and only refreshed
+//      at a yield/reversal event (e.g. original Steel02, ElasticPPGap), so a
+//      change is ignored on the current branch;
+//   B. constants derived in the constructor are not recomputed (e.g.
+//      HystereticAsym/Smooth/Poly), so a change only partly takes effect;
+//   C. updateParameter() resets the history (revertToStart() in SteelMP/
+//      SteelBRB/SmoothPSConcrete, the unloading slope in Concrete01).
+// checkMaterial() detects all three on private copies of the material, by
+// driving them exactly as the section does (push values after a commit,
+// then the optional resync at the committed strain).
+
+void
+HankinsonSection2d::setProbeValues(std::vector<Parameter> &pars, double w)
+{
+    for (int i = 0; i < numPar; i++)
+        pars[i].update(this->interpParam(i, w));
+}
+
+// A copy of the material defined with the values of angle w, in its
+// virgin state. The values are pushed into a first copy, which is then
+// copied again: getCopy() of most materials goes through their constructor,
+// so the second copy also has every derived constant consistent with the
+// pushed values, as if the material had been defined with them. (Without
+// this, a reference built by updateParameter() alone would carry the same
+// stale constants as the material under test.)
+UniaxialMaterial *
+HankinsonSection2d::makeProbe(std::vector<Parameter> &pars, double w)
+{
+    pars.clear();
+    pars.resize(numPar);
+
+    UniaxialMaterial *m0 = theMat->getCopy();
+    if (m0 == 0)
+        return 0;
+    for (int i = 0; i < numPar; i++) {
+        const char *argv[1];
+        argv[0] = parNames[i].c_str();
+        if (m0->setParameter(argv, 1, pars[i]) < 0) {
+            delete m0;
+            return 0;
+        }
+    }
+    this->setProbeValues(pars, w);
+
+    UniaxialMaterial *m = m0->getCopy();
+    pars.clear();
+    delete m0;
+    if (m == 0)
+        return 0;
+
+    pars.resize(numPar);
+    for (int i = 0; i < numPar; i++) {
+        const char *argv[1];
+        argv[0] = parNames[i].c_str();
+        if (m->setParameter(argv, 1, pars[i]) < 0) {
+            delete m;
+            return 0;
+        }
+    }
+    m->revertToStart();
+    return m;
+}
+
+// Commit every point of 'path'. After the commit of point switchAt (or of
+// every point if pushEach) push the values for wNew, followed by the same
+// resync the section performs. False if the material returns a non-finite
+// stress.
+bool
+HankinsonSection2d::driveProbe(UniaxialMaterial *m, std::vector<Parameter> &pars,
+                               const std::vector<double> &path, int switchAt,
+                               bool pushEach, double wNew, std::vector<double> &out)
+{
+    out.assign(path.size(), 0.0);
+    for (size_t k = 0; k < path.size(); k++) {
+        m->setTrialStrain(path[k]);
+        double sig = m->getStress();
+        if (!std::isfinite(sig))
+            return false;
+        out[k] = sig;
+        m->commitState();
+        if (pushEach || (int)k == switchAt) {
+            this->setProbeValues(pars, wNew);
+            if (resyncAfterMutation) {
+                m->setTrialStrain(path[k]);
+                m->commitState();
+            }
+        }
+    }
+    return true;
+}
+
+bool
+HankinsonSection2d::probeRun(double wStart, const std::vector<double> &path,
+                             int switchAt, bool pushEach, double wNew,
+                             std::vector<double> &out)
+{
+    std::vector<Parameter> pars;
+    UniaxialMaterial *m = this->makeProbe(pars, wStart);
+    if (m == 0)
+        return false;
+    bool ok = this->driveProbe(m, pars, path, switchAt, pushEach, wNew, out);
+    pars.clear();
+    delete m;
+    return ok;
+}
+
+// First strain (|eps|, loading in direction 'sign') at which the tangent
+// has dropped below half of the largest tangent seen so far; -1 if none
+// is found up to |eps| = 1e3.
+double
+HankinsonSection2d::detectYieldStrain(double w, double sign)
+{
+    std::vector<Parameter> pars;
+    UniaxialMaterial *m = this->makeProbe(pars, w);
+    if (m == 0)
+        return -1.0;
+
+    double Kmax = 0.0, res = -1.0;
+    for (double eps = 1.0e-9; eps < 1.0e3; eps *= 1.15) {
+        m->setTrialStrain(sign * eps);
+        double sig = m->getStress();
+        double k = fabs(m->getTangent());
+        if (!std::isfinite(sig) || !std::isfinite(k))
+            break;
+        m->commitState();
+        if (k > Kmax)
+            Kmax = k;
+        else if (Kmax > 0.0 && k < 0.5 * Kmax) {
+            res = eps;
+            break;
+        }
+    }
+    pars.clear();
+    delete m;
+    return res;
+}
+
+static void
+HD2D_ramp(std::vector<double> &path, double to, int n)
+{
+    double from = path.empty() ? 0.0 : path.back();
+    for (int i = 1; i <= n; i++)
+        path.push_back(from + (to - from) * i / n);
+}
+
+int
+HankinsonSection2d::checkMaterial(double epsScale)
+{
+    if (numPar == 0 || theMat == 0)
+        return 0;
+
+    const char *matType = theMat->getClassType();
+    int matTag = theMat->getTag();
+
+    // ---- probe strain scale -------------------------------------------
+    double es = epsScale;
+    if (es <= 0.0) {
+        es = -1.0;
+        for (int iw = 0; iw < 2; iw++)
+            for (int is = 0; is < 2; is++)
+                es = fmax(es, this->detectYieldStrain((double)iw, is == 0 ? 1.0 : -1.0));
+        if (es <= 0.0)
+            es = 1.0;    // no yielding found: any scale exercises the law
+    }
+    const double tiny = 1.0e-4 * es;
+    bool failed = false;
+    bool inconclusive = false;
+
+    // ---- 1. a parameter change must take effect on the current branch --
+    // Commit one tiny step with the values of angle wa, switch to wb (as the
+    // section does at its first commit), continue monotonically and compare
+    // with a material that had the wb values from the start. The tiny first
+    // step keeps the legitimate one-step lag negligible.
+    for (int is = 0; is < 2 && !failed; is++) {
+        double sign = (is == 0) ? 1.0 : -1.0;
+        std::vector<double> path(1, sign * tiny);
+        HD2D_ramp(path, sign * 3.0 * es, 60);
+
+        for (int dir = 0; dir < 2 && !failed; dir++) {
+            double wa = (dir == 0) ? 0.0 : 1.0;
+            double wb = 1.0 - wa;
+            std::vector<double> Ra, Rb, M;
+            if (!this->probeRun(wa, path, -1, false, wa, Ra) ||
+                !this->probeRun(wb, path, -1, false, wb, Rb) ||
+                !this->probeRun(wa, path, 0, false, wb, M)) {
+                inconclusive = true;
+                continue;
+            }
+            double change = 0.0, scale = 0.0, err = 0.0;
+            for (size_t k = 1; k < path.size(); k++) {
+                change = fmax(change, fabs(Rb[k] - Ra[k]));
+                scale  = fmax(scale, fmax(fabs(Ra[k]), fabs(Rb[k])));
+                err    = fmax(err, fabs(M[k] - Rb[k]));
+            }
+            if (change <= 1.0e-8 * scale)
+                continue;    // the parameters do not act on this path
+            if (err > 0.05 * change) {
+                opserr << "HankinsonSection2d::checkMaterial -- material " << matTag
+                       << " (" << matType << "): changing the parameters from the " << (wa == 0.0 ? 0 : 90)
+                       << "-deg to the " << (wb == 0.0 ? 0 : 90)
+                       << "-deg values after a committed step takes only partial effect ("
+                       << 100.0 * err / change << " percent of the change is missing, "
+                       << (sign > 0 ? "positive" : "negative") << " monotonic loading to "
+                       << sign * 3.0 * es << "). Its updateParameter() leaves stale "
+                       << "derived state, so the Hankinson interpolation would not act." << endln;
+                failed = true;
+            }
+        }
+    }
+
+    // ---- 2. re-pushing unchanged values must not alter the history -------
+    for (int iw = 0; iw < 2 && !failed; iw++) {
+        double w = (double)iw;
+        std::vector<double> path(1, tiny);
+        HD2D_ramp(path,  2.0 * es, 30);
+        HD2D_ramp(path, -2.0 * es, 60);
+        HD2D_ramp(path,  3.0 * es, 75);
+        HD2D_ramp(path, -3.0 * es, 90);
+
+        std::vector<double> R, M;
+        if (!this->probeRun(w, path, -1, false, w, R) ||
+            !this->probeRun(w, path, -1, true, w, M)) {
+            inconclusive = true;
+            continue;
+        }
+        double scale = 0.0, err = 0.0;
+        for (size_t k = 0; k < path.size(); k++) {
+            scale = fmax(scale, fabs(R[k]));
+            err   = fmax(err, fabs(M[k] - R[k]));
+        }
+        if (err > 1.0e-6 * scale + DBL_MIN) {
+            opserr << "HankinsonSection2d::checkMaterial -- material " << matTag
+                   << " (" << matType << "): pushing unchanged parameter values at every commit alters the "
+                   << "cyclic response by " << 100.0 * err / (scale > 0.0 ? scale : 1.0)
+                   << " percent of the peak stress (cycles up to +/-" << 3.0 * es
+                   << "). Its updateParameter() resets or modifies the material history." << endln;
+            failed = true;
+        }
+    }
+
+    if (inconclusive && !failed)
+        opserr << "HankinsonSection2d::checkMaterial -- WARNING material " << matTag
+               << " (" << matType << ") returned a non-finite stress on a probe path (scale " << es
+               << "); the self-check is incomplete" << endln;
+
+    return failed ? -1 : 0;
 }
 
 // ---------------------------------------------------------------------

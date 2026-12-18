@@ -1074,9 +1074,67 @@ Steel02::setParameter(const char **argv, int argc, Parameter &param)
 
 
 
+// Steel02 caches the current Menegotto-Pinto branch in its committed history
+// (epss0P/sigs0P = asymptote intersection, and the +/-Fy/E0 initial bounds in
+// epsmaxP/epsminP/epsplP), which setTrialStrain() only recomputes at a load
+// reversal. When Fy/E0/b/a1..a4 are changed mid-analysis (e.g. by
+// HankinsonSection2d at every commit) that cached branch must be re-derived
+// from the new values, otherwise the change has no effect until the next
+// reversal and is then mixed with stale history. The last reversal point
+// (epssrP, sigsrP) and the real recorded excursions are kept as they are.
+void
+Steel02::rederiveCommittedBranch(double epsyOld)
+{
+  double epsy = Fy / E0;
+  double Esh = b * E0;
+
+  // Bounds that still hold the old initial +/-epsy (never exceeded) follow
+  // the new yield strain; bounds set by an actual excursion are history.
+  if (epsmaxP == epsyOld)
+    epsmaxP = epsy;
+  if (epsminP == -epsyOld)
+    epsminP = -epsy;
+  if (epsplP == epsyOld)
+    epsplP = epsy;
+  else if (epsplP == -epsyOld)
+    epsplP = -epsy;
+
+  // On the first loading branch (no reversal yet) setTrialStrain() sets
+  // epss0 = +/-epsy, sigs0 = +/-Fy, i.e. the general formula with shft = 1.
+  bool firstBranch = (epssrP == 0.0 && sigsrP == 0.0);
+
+  if (konP == 1) {
+    double shft = 1.0;
+    if (!firstBranch) {
+      double d1 = (epsmaxP - epsminP) / (2.0*(a4 * epsy));
+      shft = 1.0 + a3 * pow(d1, 0.8);
+    }
+    epss0P = (Fy * shft - Esh * epsy * shft - sigsrP + E0 * epssrP) / (E0 - Esh);
+    sigs0P = Fy * shft + Esh * (epss0P - epsy * shft);
+  } else if (konP == 2) {
+    double shft = 1.0;
+    if (!firstBranch) {
+      double d1 = (epsmaxP - epsminP) / (2.0*(a2 * epsy));
+      shft = 1.0 + a1 * pow(d1, 0.8);
+    }
+    epss0P = (-Fy * shft + Esh * epsy * shft - sigsrP + E0 * epssrP) / (E0 - Esh);
+    sigs0P = -Fy * shft + Esh * (epss0P + epsy * shft);
+  }
+  // konP == 0 or 3: the virgin branch is rebuilt from Fy/E0 on the next
+  // setTrialStrain() call, nothing else to do.
+
+  epsmax = epsmaxP;
+  epsmin = epsminP;
+  epspl  = epsplP;
+  epss0  = epss0P;
+  sigs0  = sigs0P;
+}
+
 int
 Steel02::updateParameter(int parameterID, Information &info)
 {
+  double epsyOld = Fy / E0;
+
   switch (parameterID) {
   case -1:
     return -1;
@@ -1111,12 +1169,17 @@ Steel02::updateParameter(int parameterID, Information &info)
     this->cR2 = info.theDouble;
     break;
   case 11:
+    // Not re-derived: changing the initial stress mid-analysis also shifts
+    // the strain origin (epsini = sigini/E0) and has no clear meaning.
     this->sigini = info.theDouble;
-    break;	  
+    break;
   default:
     return -1;
   }
-  
+
+  if (parameterID >= 1 && parameterID <= 7)
+    this->rederiveCommittedBranch(epsyOld);
+
   return 0;
 }
 

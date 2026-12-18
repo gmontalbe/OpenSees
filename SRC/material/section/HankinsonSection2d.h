@@ -115,6 +115,16 @@ class HankinsonSection2d : public SectionForceDeformation
     int setParameter(const char **argv, int argc, Parameter &param);
     int updateParameter(int parameterID, Information &info);
 
+    // ---- guards (called by the parser on the prototype section) -------
+    // True if every named parameter could be bound on the material.
+    bool parametersBound(void) const { return bindOK; }
+    // Self-check of the driven material on private copies (the section's
+    // own material is not touched). Returns 0 if the material handles the
+    // parameter updates this section performs, -1 otherwise (the reasons
+    // are printed). epsScale > 0 sets the probe strain scale; <= 0 lets
+    // the check estimate it from the material's yield strain.
+    int checkMaterial(double epsScale = 0.0);
+
   protected:
 
   private:
@@ -134,8 +144,10 @@ class HankinsonSection2d : public SectionForceDeformation
     std::vector<double> parVal0, parVal90;   // as given, for getCopy()/Print()/sendSelf()
     std::vector<double> parA, parB;          // 1/X0 , 1/X90 - 1/X0
     std::vector<Parameter> thePar;
-    void setupParameters(void);       // binds parNames[i] -> thePar[i] on theMat
-    void updateLaws(double w);        // mutate + (optionally) resync; commit/revert ONLY
+    bool bindOK;                      // all parNames bound on theMat
+    int  setupParameters(void);       // binds parNames[i] -> thePar[i] on theMat
+    double interpParam(int i, double w) const;   // Hankinson X(w)
+    void updateLaws(double w, double sResync); // mutate + (optionally) resync at slip sResync; commit/revert ONLY
 
     // ---- trial state ------------------------------------------------
     Vector e_t, q_t;
@@ -162,6 +174,17 @@ class HankinsonSection2d : public SectionForceDeformation
 
     void evaluateLaw(double s, double &F, double &k);
     void buildInitialTangent(void);   // computes E_par / E_perp
+
+    // ---- helpers of checkMaterial() -------------------------------------
+    UniaxialMaterial *makeProbe(std::vector<Parameter> &pars, double w);
+    void setProbeValues(std::vector<Parameter> &pars, double w);
+    bool driveProbe(UniaxialMaterial *m, std::vector<Parameter> &pars,
+                    const std::vector<double> &path, int switchAt,
+                    bool pushEach, double wNew, std::vector<double> &out);
+    bool probeRun(double wStart, const std::vector<double> &path,
+                  int switchAt, bool pushEach, double wNew,
+                  std::vector<double> &out);
+    double detectYieldStrain(double w, double sign);
 };
 
 #endif
