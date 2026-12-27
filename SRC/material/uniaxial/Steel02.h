@@ -95,6 +95,10 @@ class Steel02 : public UniaxialMaterial
  protected:
     
  private:
+    // Re-derive the committed branch (asymptote intersection, yield-strain
+    // bounds) after Fy/E0/b/a1..a4 were changed by updateParameter().
+    void rederiveCommittedBranch(double epsyOld);
+
 	 double EnergyP; //by SAJalali
 	 // matpar : STEEL FIXED PROPERTIES
     double Fy;  //  = matpar(1)  : yield stress
