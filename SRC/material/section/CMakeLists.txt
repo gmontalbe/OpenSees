@@ -29,6 +29,8 @@ target_sources(OPS_Material
     FiberSectionGJ.cpp
     FiberSectionGJThermal.cpp    
     GenericSection1d.cpp
+    HankinsonSection2d.cpp
+    BoltGroupSection2d.cpp
     Isolator2spring.cpp
     ASDCoupledHinge3D.cpp
     LayeredShellFiberSection.cpp
@@ -67,6 +69,8 @@ target_sources(OPS_Material
     FiberSectionGJ.h
     FiberSectionGJThermal.h
     GenericSection1d.h
+    HankinsonSection2d.h
+    BoltGroupSection2d.h
     Isolator2spring.h
     ASDCoupledHinge3D.h
     LayeredShellFiberSection.h
