@@ -92,3 +92,5 @@ bin
 __pycache__
 *.dat
 CMakeUserPresets.json
+
+CLAUDE.md
