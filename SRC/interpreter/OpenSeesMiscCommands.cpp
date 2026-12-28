@@ -58,7 +58,15 @@
 #include <BackgroundMesh.h>
 #ifdef _PARALLEL_INTERPRETERS
 #include <mpi.h>
+#ifdef _METIS_4
+// the version in OTHER/METIS, its header is not meant for C++
+typedef int idx_t;
+extern "C" void METIS_PartGraphRecursive(int *nvtxs, int *xadj, int *adjncy, int *vwgt, int *adjwgt,
+                                         int *wgtflag, int *numflag, int *nparts, int *options,
+                                         int *edgecut, int *part);
+#else
 #include <metis.h>
+#endif
 #endif
 
 #ifdef _OPENMP
@@ -1962,6 +1970,74 @@ int OPS_setStartNodeTag() {
     return 0;
 }
 
+#if defined(_PARALLEL_INTERPRETERS) && defined(_METIS_4)
+// Partition of the elements, which can have different numbers of nodes. Two elements are
+// neighbours if they share nodes (weight: how many) or are connected by an MP constraint
+static void partitionElements(Domain* domain, const std::vector<idx_t>& eptr,
+                              const std::vector<idx_t>& eind, std::map<int, idx_t>& nind,
+                              int np, std::vector<idx_t>& epart)
+{
+    int ne = (int)eptr.size() - 1;
+
+    std::vector<std::vector<int> > nodeElements(nind.size());
+    for (int e = 0; e < ne; ++e) {
+        for (int i = eptr[e]; i < eptr[e + 1]; ++i) {
+            nodeElements[eind[i]].push_back(e);
+        }
+    }
+
+    std::vector<std::map<int, int> > neighbours(ne);
+    for (const auto& elements : nodeElements) {
+        for (int e1 : elements) {
+            for (int e2 : elements) {
+                if (e1 != e2) {
+                    neighbours[e1][e2] += 1;
+                }
+            }
+        }
+    }
+
+    auto& mps = domain->getMPs();
+    MP_Constraint* mp = 0;
+    while ((mp = mps()) != 0) {
+        auto retained = nind.find(mp->getNodeRetained());
+        auto constrained = nind.find(mp->getNodeConstrained());
+        if (retained == nind.end() || constrained == nind.end()) {
+            continue;
+        }
+        const auto& elements1 = nodeElements[retained->second];
+        const auto& elements2 = nodeElements[constrained->second];
+        if (!elements1.empty() && !elements2.empty() && elements1[0] != elements2[0]) {
+            neighbours[elements1[0]][elements2[0]] += 1;
+            neighbours[elements2[0]][elements1[0]] += 1;
+        }
+    }
+
+    std::vector<int> xadj(1, 0), adjncy, adjwgt;
+    for (const auto& others : neighbours) {
+        for (const auto& other : others) {
+            adjncy.push_back(other.first);
+            adjwgt.push_back(other.second);
+        }
+        xadj.push_back((int)adjncy.size());
+    }
+    if (adjncy.empty()) {
+        // no element is connected to another one
+        for (int e = 0; e < ne; ++e) {
+            epart[e] = e % np;
+        }
+        return;
+    }
+
+    int wgtflag = 1;  // weights of the edges only
+    int numflag = 0;
+    int edgecut = 0;
+    int options[5] = {0, 0, 0, 0, 0};
+    METIS_PartGraphRecursive(&ne, &xadj[0], &adjncy[0], 0, &adjwgt[0], &wgtflag, &numflag,
+                             &np, options, &edgecut, &epart[0]);
+}
+#endif
+
 int OPS_partition() {
 #ifdef _PARALLEL_INTERPRETERS
     // domain
@@ -1982,6 +2058,7 @@ int OPS_partition() {
     int niter = 10;
     int ufactor = 30;
     int info = 0;
+    bool metis5Options = OPS_GetNumRemainingInputArgs() > 0;
     while (OPS_GetNumRemainingInputArgs() > 0) {
         int num = 1;
         auto opt = OPS_GetString();
@@ -2005,7 +2082,7 @@ int OPS_partition() {
             }
         } else if (strcmp(opt, "-ufactor") == 0) {
             if (OPS_GetNumRemainingInputArgs() > 0 &&
-                OPS_GetIntInput(&num, &ncuts) < 0) {
+                OPS_GetIntInput(&num, &ufactor) < 0) {
                 opserr << "WARNING: failed to get ufactor\n";
                 return -1;
             }
@@ -2013,7 +2090,9 @@ int OPS_partition() {
                 ufactor = 30;
             }
         } else if (strcmp(opt, "-info") == 0) {
+#ifndef _METIS_4
             info = METIS_DBG_INFO;
+#endif
         }
     }
 
@@ -2110,6 +2189,12 @@ int OPS_partition() {
     // do partition on P0
     if (pid == 0) {
 
+#ifdef _METIS_4
+        if (metis5Options) {
+            opserr << "WARNING: partition - the options need METIS 5, they are ignored\n";
+        }
+        partitionElements(domain, eptr, eind, nind, np, epart);
+#else
         // options
         idx_t options[METIS_NOPTIONS];
         METIS_SetDefaultOptions(options);
@@ -2144,6 +2229,7 @@ int OPS_partition() {
             opserr << "WARNING: metis error\n";
             return -1;
         }
+#endif
     }
 
     // broadcast element partitions
@@ -2153,11 +2239,18 @@ int OPS_partition() {
         return -1;
     }
 
-    // broadcast node partitions
-    if (MPI_Bcast(&npart[0], nn, MPI_INT, 0, MPI_COMM_WORLD) !=
-        MPI_SUCCESS) {
-        opserr << "WARNING: failed to broadcast npart\n";
-        return -1;
+    // a processor without elements has no equations, the analysis cannot start
+    std::vector<int> numEle(np, 0);
+    for (auto part : epart) {
+        numEle[part]++;
+    }
+    for (int num : numEle) {
+        if (num == 0) {
+            if (pid == 0) {
+                opserr << "WARNING: partition - too few elements for " << np << " processors\n";
+            }
+            return -1;
+        }
     }
 
     // get nodes in current processor and remove elements
@@ -2204,10 +2297,30 @@ int OPS_partition() {
         }
     }
 
+    // a node on a boundary is kept by several processors, whose loads and masses
+    // are added up: only the first of them keeps the ones of the node. The node
+    // partition of metis is of no use here, its processor may not have the node
+    std::vector<int> owner(nn, np);
+    for (const auto& item: nind) {
+        if (item.second < 0) {
+            owner[-item.second - 1] = pid;
+        }
+    }
+    if (MPI_Allreduce(MPI_IN_PLACE, &owner[0], nn, MPI_INT, MPI_MIN,
+                      MPI_COMM_WORLD) != MPI_SUCCESS) {
+        opserr << "WARNING: failed to get the owners of the nodes\n";
+        return -1;
+    }
+
     // remove nodes
     for (const auto& item: nind) {
         int ndtag = item.first;
         auto id = item.second;
+        if (id < 0 && owner[-id - 1] != pid) {
+            auto node = domain->getNode(ndtag);
+            int ndf = node->getNumberDOF();
+            node->setMass(Matrix(ndf, ndf));
+        }
         if (id >= 0) {
             auto node = domain->removeNode(ndtag);
             if (node != 0) {
@@ -2248,7 +2361,7 @@ int OPS_partition() {
             } else {
                 // nodal load can only appear in one place
                 id = -id - 1;
-                if (npart[id] != pid) {
+                if (owner[id] != pid) {
                     lp->removeNodalLoad(nload->getTag());
                     delete nload;
                 }
@@ -2260,8 +2373,8 @@ int OPS_partition() {
         ElementalLoad* eload = 0;
         while ((eload = eloads()) != 0) {
             int e = eload->getElementTag();
-            auto id = epart[eindex[e]];
-            if (id >= 0) {
+            auto it = eindex.find(e);
+            if (it == eindex.end() || epart[it->second] != pid) {
                 lp->removeElementalLoad(eload->getTag());
                 delete eload;
             }
