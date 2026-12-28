@@ -231,7 +231,7 @@ add_definitions(-DOPENSEES_VERSION="${GIT_VERSION}")
 #
 
 set_property(CACHE OPS_FINAL_TARGET PROPERTY STRINGS
-    G3 OpenSees OpenSeesMP OpenSeesSP OpenSeesPy)
+    G3 OpenSees OpenSeesMP OpenSeesSP OpenSeesPy OpenSeesPyMP)
 
 #
 # OS Configuration:
@@ -521,7 +521,7 @@ if(MPI_FOUND AND DEFINED MUMPS_DIR)
   set(OPS_BUILD_PARALLEL TRUE)
 else()
   set(OPS_BUILD_PARALLEL FALSE)
-  message(STATUS "MPI or MUMPS_DIR missing .. OpenSeesSP and OpenSeesMP will not be built")
+  message(STATUS "MPI or MUMPS_DIR missing .. OpenSeesSP, OpenSeesMP and OpenSeesPyMP will not be built")
 endif()
 
 
@@ -943,6 +943,86 @@ if (OPS_PYTHON_STABLE_ABI)
   target_link_libraries(OpenSeesPy Python::SABIModule)
 else()
   target_link_libraries(OpenSeesPy ${Python_LIBRARIES})
+endif()
+
+
+#
+# OpenSeesPyMP Module: OpenSeesPy with the parallel commands of OpenSeesMP
+#
+
+if(OPS_BUILD_PARALLEL)
+
+    # the sources that depend on _PARALLEL_INTERPRETERS are compiled again here, they
+    # take precedence over the serial ones in OpenSeesLIB. MUMPS has to be built with
+    # -DCMAKE_POSITION_INDEPENDENT_CODE=ON to be linked into a module
+    add_library(OpenSeesPyMP SHARED EXCLUDE_FROM_ALL
+      ${OPS_SRC_DIR}/interpreter/PythonModule.cpp
+      ${OPS_SRC_DIR}/interpreter/PythonWrapper.cpp
+      ${OPS_SRC_DIR}/interpreter/PythonStream.cpp
+      ${OPS_SRC_DIR}/interpreter/OpenSeesCommands.cpp
+      ${OPS_SRC_DIR}/interpreter/OpenSeesMiscCommands.cpp
+      ${OPS_SRC_DIR}/reliability/domain/functionEvaluator/PythonEvaluator.cpp
+      ${OPS_SRC_DIR}/reliability/domain/distributions/PythonRV.cpp
+      ${OPS_SRC_DIR}/domain/domain/partitioned/PartitionedDomain.cpp
+      ${OPS_SRC_DIR}/domain/domain/partitioned/PartitionedDomainEleIter.cpp
+      ${OPS_SRC_DIR}/domain/domain/partitioned/PartitionedDomainSubIter.cpp
+      ${OPS_SRC_DIR}/domain/subdomain/ActorSubdomain.cpp
+      ${OPS_SRC_DIR}/domain/subdomain/ShadowSubdomain.cpp
+      ${OPS_SRC_DIR}/actor/address/MPI_ChannelAddress.cpp
+      ${OPS_SRC_DIR}/actor/channel/MPI_Channel.cpp
+      ${OPS_SRC_DIR}/actor/machineBroker/MPI_MachineBroker.cpp
+      ${OPS_SRC_DIR}/actor/objectBroker/FEM_ObjectBrokerAllClasses.cpp
+      ${OPS_SRC_DIR}/analysis/handler/AutoConstraintHandler.cpp
+      ${OPS_SRC_DIR}/analysis/integrator/StagedLoadControl.cpp
+      ${OPS_SRC_DIR}/analysis/integrator/StagedNewmark.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/diagonal/MPIDiagonalSOE.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/diagonal/MPIDiagonalSolver.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/mumps/MumpsSOE.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/mumps/MumpsSolver.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/mumps/MumpsParallelSOE.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/mumps/MumpsParallelSolver.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/DistributedSuperLU.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/DistributedSparseGenColLinSOE.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/DistributedSparseGenRowLinSOE.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/PFEMSolver_Mumps.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/PFEMSolver_LumpM.cpp
+      ${OPS_SRC_DIR}/system_of_eqn/linearSOE/sparseGEN/PFEMCompressibleSolver_Mumps.cpp
+    )
+
+    set_target_properties(OpenSeesPyMP PROPERTIES PREFIX "")
+
+    target_include_directories(OpenSeesPyMP PRIVATE ${Python_INCLUDE_DIRS}
+      ${MUMPS_DIR}/_deps/mumps-src/include ${MPI_CXX_INCLUDE_DIRS})
+    target_compile_options(OpenSeesPyMP PRIVATE ${MPI_CXX_COMPILE_FLAGS})
+    target_compile_definitions(OpenSeesPyMP PRIVATE _PARALLEL_INTERPRETERS _METIS_4 ${MUMPS_FLAG})
+    if (DEFINED OPENMPI)
+        target_compile_definitions(OpenSeesPyMP PRIVATE _OPENMPI)
+    endif()
+
+    target_link_libraries(OpenSeesPyMP
+       OpenSeesLIB
+       OPS_SysOfEqnPython
+       OPS_Reliability
+       OPS_Recorder
+       METIS
+       SUPERLU_DIST
+       OPS_Numerics
+       ${MUMPS_LIBRARIES}
+       ${CMAKE_DL_LIBS}
+       HDF5::HDF5
+       ZLIB::ZLIB
+       Eigen3::Eigen
+       ${MPI_CXX_LIBRARIES}
+       ${SCALAPACK_LIBRARIES}
+       ${MPI_Fortran_LIBRARIES}
+       ${MPI_CXX_LINK_FLAGS}
+    )
+    if (OPS_PYTHON_STABLE_ABI)
+      target_link_libraries(OpenSeesPyMP Python::SABIModule)
+    else()
+      target_link_libraries(OpenSeesPyMP ${Python_LIBRARIES})
+    endif()
+
 endif()
 
 

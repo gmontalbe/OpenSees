@@ -262,6 +262,28 @@ OpenSeesCommands::setSOE(LinearSOE* soe)
     }
 }
 
+void
+OpenSeesCommands::setModelProcesses()
+{
+    if (theMachineBroker == 0 || theAnalysisModel == 0) return;
+
+    // a model whose equations are numbered in parallel is split over the processes.
+    // Otherwise each process has a model of its own, and must not wait for the others
+    bool split = theNumberer != 0 &&
+	theNumberer->getClassTag() == NUMBERER_TAG_ParallelNumberer;
+    int rank = split ? theMachineBroker->getPID() : -1;
+    int nChannels = split ? numChannels : 0;
+
+    theAnalysisModel->setProcessID(rank);
+    theAnalysisModel->setChannels(nChannels, theChannels);
+
+    if (theEigenSOE != 0 && theEigenSOE->getClassTag() == EigenSOE_TAGS_ArpackSOE) {
+	ArpackSOE* arpackSOE = (ArpackSOE*)theEigenSOE;
+	arpackSOE->setProcessID(rank);
+	arpackSOE->setChannels(nChannels, theChannels);
+    }
+}
+
 int
 OpenSeesCommands::eigen(int typeSolver, double shift,
 			bool generalizedAlgo, bool findSmallest,
@@ -366,6 +388,7 @@ OpenSeesCommands::eigen(int typeSolver, double shift,
         }
     }
 
+    this->setModelProcesses();
 
     // run analysis
     int result = 0;
@@ -428,6 +451,8 @@ OpenSeesCommands::setNumberer(DOF_Numberer* numberer)
     if (theTransientAnalysis != 0) {
 	theTransientAnalysis->setNumberer(*numberer);
     }
+
+    this->setModelProcesses();
 }
 
 void
@@ -662,6 +687,8 @@ OpenSeesCommands::setStaticAnalysis(bool suppress)
         ((MPIDiagonalSOE*)theSOE)->setAnalysisModel(*theAnalysisModel);
     }
 #endif
+
+    this->setModelProcesses();
 }
 
 int
@@ -751,6 +778,8 @@ OpenSeesCommands::setPFEMAnalysis(bool suppress)
         ((MPIDiagonalSOE*)theSOE)->setAnalysisModel(*theAnalysisModel);
     }
 #endif
+
+    this->setModelProcesses();
 
     return 0;
 }
@@ -842,6 +871,7 @@ OpenSeesCommands::setVariableAnalysis(bool suppress)
 	theTransientAnalysis->setEigenSOE(*theEigenSOE);
     }
 
+    this->setModelProcesses();
 }
 
 void
@@ -942,6 +972,8 @@ OpenSeesCommands::setTransientAnalysis(bool suppress)
 	  ((MPIDiagonalSOE*) theSOE)->setAnalysisModel(*theAnalysisModel);
 	}
 #endif
+
+    this->setModelProcesses();
 }
 
 void

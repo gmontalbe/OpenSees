@@ -49,6 +49,8 @@
 #include <Node.h>
 #include <NodeIter.h>
 #include <ConstraintHandler.h>
+#include <Channel.h>
+#include <Vector.h>
 
 
 #include <MapOfTaggedObjects.h>
@@ -63,7 +65,8 @@ AnalysisModel::AnalysisModel(int theClassTag)
 :MovableObject(theClassTag),
  myDomain(0), myHandler(0),
  myDOFGraph(0), myGroupGraph(0),
- numFE_Ele(0), numDOF_Grp(0), numEqn(0)
+ numFE_Ele(0), numDOF_Grp(0), numEqn(0),
+ processID(-1), numChannels(0), theChannels(0)
 {
     theFEs     = new ArrayOfTaggedObjects(1024);
     theDOFs    =  new ArrayOfTaggedObjects(1024);
@@ -77,7 +80,8 @@ AnalysisModel::AnalysisModel()
 :MovableObject(AnaMODEL_TAGS_AnalysisModel),
  myDomain(0), myHandler(0),
  myDOFGraph(0), myGroupGraph(0),
- numFE_Ele(0), numDOF_Grp(0), numEqn(0)
+ numFE_Ele(0), numDOF_Grp(0), numEqn(0),
+ processID(-1), numChannels(0), theChannels(0)
 {
   theFEs     = new ArrayOfTaggedObjects(256);
   theDOFs    = new ArrayOfTaggedObjects(256);
@@ -90,7 +94,8 @@ AnalysisModel::AnalysisModel(TaggedObjectStorage &theFes, TaggedObjectStorage &t
 :MovableObject(AnaMODEL_TAGS_AnalysisModel),
  myDomain(0), myHandler(0),
  myDOFGraph(0), myGroupGraph(0),
- numFE_Ele(0), numDOF_Grp(0), numEqn(0)
+ numFE_Ele(0), numDOF_Grp(0), numEqn(0),
+ processID(-1), numChannels(0), theChannels(0)
 {
   theFEs     = &theFes;
   theDOFs    = &theDofs;
@@ -125,6 +130,9 @@ AnalysisModel::~AnalysisModel()
   if (myDOFGraph != 0) {
     delete myDOFGraph;
   }
+
+  if (theChannels != 0)
+    delete [] theChannels;
 }    
 
 void
@@ -581,9 +589,9 @@ AnalysisModel::updateDomain(void)
     // invoke the method
     int res = myDomain->update();
     if (res == 0)
-      return myHandler->update();
+      res = myHandler->update();
 
-    return res;
+    return this->checkAllProcesses(res);
 }
 
 
@@ -609,7 +617,7 @@ AnalysisModel::updateDomain(double newTime, double dT)
     if (res == 0)
       res = myHandler->update();
 
-    return res;
+    return this->checkAllProcesses(res);
 }
 
 
@@ -747,3 +755,76 @@ AnalysisModel::recvSelf(int cTag, Channel &theChannel,
     return 0;
 }
 
+
+int
+AnalysisModel::setProcessID(int processTag)
+{
+  processID = processTag;
+  return 0;
+}
+
+int
+AnalysisModel::setChannels(int nChannels, Channel **theC)
+{
+  if (theChannels != 0)
+    delete [] theChannels;
+
+  numChannels = nChannels;
+  theChannels = new Channel *[numChannels];
+  for (int i=0; i<numChannels; i++)
+    theChannels[i] = theC[i];
+
+  return 0;
+}
+
+bool
+AnalysisModel::isDistributed(void) const
+{
+  return processID != -1 && numChannels > 0;
+}
+
+int
+AnalysisModel::sumOverProcesses(Vector &values)
+{
+  if (this->isDistributed() == false || values.Size() == 0)
+    return 0;
+
+  int res = 0;
+
+  if (processID != 0) {
+    res += theChannels[0]->sendVector(0, 0, values);
+    res += theChannels[0]->recvVector(0, 0, values);
+  } else {
+    Vector other(values.Size());
+    for (int i=0; i<numChannels; i++) {
+      res += theChannels[i]->recvVector(0, 0, other);
+      values += other;
+    }
+    for (int i=0; i<numChannels; i++)
+      res += theChannels[i]->sendVector(0, 0, values);
+  }
+
+  if (res < 0)
+    opserr << "WARNING AnalysisModel::sumOverProcesses() - failed to send or receive data\n";
+
+  return res;
+}
+
+// if the update fails in one process it has to fail in all of them: the others
+// would otherwise go on to the solver and wait there for the one that gave up
+int
+AnalysisModel::checkAllProcesses(int result)
+{
+  if (this->isDistributed() == false)
+    return result;
+
+  Vector failed(1);
+  failed(0) = (result < 0) ? 1.0 : 0.0;
+  if (this->sumOverProcesses(failed) < 0)
+    return -1;
+
+  if (failed(0) > 0.0 && result >= 0)
+    return -1;
+
+  return result;
+}

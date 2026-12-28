@@ -67,7 +67,7 @@ static int sizeWork = 0;
 
 ArpackSolver::ArpackSolver()
 :EigenSolver(EigenSOLVER_TAGS_ArpackSolver),
- theSOE(0), numModesMax(0), numMode(0), size(0),
+ theSOE(0), numModesMax(0), numEqnMax(0), numMode(0), size(0),
  eigenvalues(0), eigenvectors(0), 
  v(0), workl(0), workd(0), resid(0), select(0)
 {
@@ -160,7 +160,8 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
   
   // set up the space for ARPACK functions.
   // this is done each time method is called!! .. this needs to be cleaned up
-  if (numModes > numModesMax) {
+  // the number of equations changes if nodes or constraints are added or removed
+  if (numModes > numModesMax || n != numEqnMax) {
     
     if (v != 0) delete [] v;
     if (workl != 0) delete [] workl;
@@ -187,6 +188,7 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
       v[i] = 0;
     
     numModesMax = numModes;
+    numEqnMax = n;
   }
 
   char which[3];
@@ -289,6 +291,13 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
     }
     break;
   }
+
+  // in parallel all processes have to continue in the same way
+  if (theArpackSOE->checkSameInt(info) != 1) {
+    opserr << "ArpackSolver::solve - info values not the same .. info, processID: "
+	   << info << " " << processID << endln;
+    return -1;
+  }
   
   if (info < 0) {
     opserr << "ArpackSolver::Error with _saupd info = " << info << endln;
@@ -349,6 +358,8 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
     if (eigenvectors != 0)
       delete [] eigenvectors;
     eigenvectors = 0;
+    numModesMax = 0;  // allocate them again in the next call
+    numMode = 0;
     
     return info;
   } else {
@@ -378,6 +389,12 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
 	      &nev, &tol, resid, &ncv, v, &ldv, iparam, ipntr, workd,
 	      workl, &lworkl, &info);
 #endif
+      if (theArpackSOE->checkSameInt(info) != 1) {
+	opserr << "ArpackSolver::solve - info values not the same .. info, processID: "
+	       << info << " " << processID << endln;
+	return -1;
+      }
+
       if (info != 0) {
 	opserr << "ArpackSolver::Error with dseupd_" << info;
 	switch(info) {
@@ -438,6 +455,9 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
   
   numMode = numModes;
 
+  if (this->sendResults(numModes) < 0)
+    return -1;
+
   /*
   ofstream outfile;
   outfile.open("eigenvectors.dat", ios::out);
@@ -466,6 +486,36 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
 
   // clean up the memory
   return 0;
+}
+
+
+// In parallel every process runs ARPACK on the same data, but round-off (and with
+// it the sign of a vector) could differ: all of them use the results of process 0.
+int
+ArpackSolver::sendResults(int numModes)
+{
+  if (theArpackSOE->processID == -1)
+    return 0;
+
+  Vector values(eigenvalues, numModes);
+  Vector vectors(eigenvectors, numModes*size);
+  Channel **theChannels = theArpackSOE->theChannels;
+  int res = 0;
+
+  if (theArpackSOE->processID != 0) {
+    res += theChannels[0]->recvVector(0, 0, values);
+    res += theChannels[0]->recvVector(0, 0, vectors);
+  } else {
+    for (int i=0; i<theArpackSOE->numChannels; i++) {
+      res += theChannels[i]->sendVector(0, 0, values);
+      res += theChannels[i]->sendVector(0, 0, vectors);
+    }
+  }
+
+  if (res < 0)
+    opserr << "ArpackSolver::sendResults - failed to send or receive the eigenvectors\n";
+
+  return res;
 }
 
 

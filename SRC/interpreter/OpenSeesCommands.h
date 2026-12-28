@@ -162,6 +162,9 @@ public:
 
 private:
 
+    // tell the analysis model and the eigen system if the model is split over processes
+    void setModelProcesses();
+
     DL_Interpreter* interpreter;
     Domain* theDomain;
     int ndf, ndm;
