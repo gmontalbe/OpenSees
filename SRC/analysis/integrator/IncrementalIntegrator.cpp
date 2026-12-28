@@ -461,7 +461,7 @@ IncrementalIntegrator::setupModal(const Vector *modalDampingValues)
     
     eigenValues = new Vector(eigenvalues);
     dampingForces = new Vector(numDOF);
-    eigenVectors = new double[numDOF*numModes];
+    eigenVectors = new double[numDOF*numModes]();
     mV = new Vector(numDOF);
     tmpV1 = new Vector(numDOF);
     tmpV2 = new Vector(numDOF);
@@ -526,6 +526,21 @@ IncrementalIntegrator::addModalDampingForce(const Vector *modalDampingValues)
 
   dampingForces->Zero();
 
+  // velocity of each mode, phi^T M v. In a distributed model M holds the mass of
+  // this process only, so the parts of all processes have to be added.
+  Vector modalVel(numModes);
+  for (int i=0; i<numModes; i++) {
+    double *eigenVectorI = &eigenVectors[numDOF*i];
+    for (int j=0; j<numDOF; j++) {
+      double eij = eigenVectorI[j];
+      if (eij != 0)
+	modalVel(i) += eij * vel(j);
+    }
+  }
+
+  if (theAnalysisModel->sumOverProcesses(modalVel) < 0)
+    return -1;
+
   for (int i=0; i<numModes; i++) {
 
     double eigenvalue = (*eigenValues)(i);
@@ -534,16 +549,7 @@ IncrementalIntegrator::addModalDampingForce(const Vector *modalDampingValues)
       double wn = sqrt(eigenvalue);
 
       double *eigenVectorI = &eigenVectors[numDOF*i];
-      double beta = 0.0;
-      
-      for (int j=0; j<numDOF; j++) {
-	double eij = eigenVectorI[j];
-	if (eij != 0) {
-	  beta += eij * vel(j);
-	}
-      }
-
-      beta = -2.0 * modalDampingValue * wn * beta;
+      double beta = -2.0 * modalDampingValue * wn * modalVel(i);
 
       for (int j=0; j<numDOF; j++) {
 	double eij = eigenVectorI[j];
@@ -569,6 +575,11 @@ IncrementalIntegrator::addModalDampingMatrix(const Vector *modalDampingValues) {
 
   double cFactor=this->getCFactor();
   if (cFactor == 0)
+    return 0;
+
+  // the matrix couples the DOFs of all processes, the tangent of a distributed
+  // model cannot hold it: only the damping forces are applied, as in modalDampingQ
+  if (theAnalysisModel->isDistributed() == true)
     return 0;
 
   int numModes = modalDampingValues->Size();

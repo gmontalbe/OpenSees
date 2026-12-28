@@ -73,7 +73,8 @@ class ArpackSolver : public EigenSolver
   private:
     LinearSOE *theSOE;
     ArpackSOE *theArpackSOE;
-    int numModesMax;
+    int numModesMax;   // modes and equations the arrays below are allocated for
+    int numEqnMax;
     int numMode;
     int size;
     double *eigenvalues;
@@ -94,6 +95,7 @@ class ArpackSolver : public EigenSolver
     void myMv(int n, double *v, double *result);
     void myCopy(int n, double *v, double *result);
     int getNCV(int n, int nev);
+    int sendResults(int numModes);
 };
 
 #endif

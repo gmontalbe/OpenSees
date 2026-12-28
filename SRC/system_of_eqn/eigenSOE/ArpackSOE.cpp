@@ -65,6 +65,28 @@ ArpackSOE::getNumEqn(void) const
 ArpackSOE::~ArpackSOE()
 {
   if (M != 0) delete [] M;
+  if (theChannels != 0) delete [] theChannels;
+}
+
+int
+ArpackSOE::setProcessID(int processTag)
+{
+  processID = processTag;
+  return 0;
+}
+
+int
+ArpackSOE::setChannels(int nChannels, Channel **theC)
+{
+  if (theChannels != 0)
+    delete [] theChannels;
+
+  numChannels = nChannels;
+  theChannels = new Channel *[numChannels];
+  for (int i=0; i<numChannels; i++)
+    theChannels[i] = theC[i];
+
+  return 0;
 }
 
 int 

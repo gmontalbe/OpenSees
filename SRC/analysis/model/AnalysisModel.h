@@ -51,6 +51,7 @@ class DOF_Group;
 class Vector;
 class FEM_ObjectBroker;
 class ConstraintHandler;
+class Channel;
 
 class AnalysisModel: public MovableObject
 {
@@ -121,10 +122,20 @@ class AnalysisModel: public MovableObject
 
     Domain *getDomainPtr(void) const;
 
+    // methods for a model that is split over several processes, each of them with
+    // an AnalysisModel for its own part. Process 0 has a channel to every other
+    // process, the others have one to process 0. Not set in a serial analysis.
+    int  setProcessID(int processTag);
+    int  setChannels(int numChannels, Channel **theChannels);
+    bool isDistributed(void) const;
+    int  sumOverProcesses(Vector &values);   // has to be called by all processes
+
   protected:
 
     
   private:
+    int checkAllProcesses(int result);
+
     Domain *myDomain;
     ConstraintHandler *myHandler;
 
@@ -140,6 +151,10 @@ class AnalysisModel: public MovableObject
     
     FE_EleIter    *theFEiter;     
     DOF_GrpIter   *theDOFiter;    
+
+    int processID;             // -1 if the model is not distributed
+    int numChannels;
+    Channel **theChannels;
 };
 
 #endif

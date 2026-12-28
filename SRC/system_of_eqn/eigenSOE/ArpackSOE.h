@@ -62,6 +62,10 @@ class ArpackSOE : public EigenSOE
     int sendSelf(int commitTag, Channel &theChannel);
     int recvSelf(int commitTag, Channel &theChannel, FEM_ObjectBroker &theBroker);
 
+    // for a model split over several processes, with a distributed LinearSOE
+    int setProcessID(int processTag);
+    int setChannels(int numChannels, Channel **theChannels);
+
     friend class ArpackSolver;
 
 	int checkSameInt(int);
