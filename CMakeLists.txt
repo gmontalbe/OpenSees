@@ -84,6 +84,11 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
  set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")
  set(CMAKE_SHARED_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+ if (UNIX AND NOT APPLE)
+   # keep the static C++ runtime of OpenSeesPy private: if another Python module loads the one of
+   # the system, the two get mixed and the first number written to a stream crashes the interpreter
+   string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,--exclude-libs,libstdc++.a")
+ endif()
 
  # Executables: link the Fortran runtime statically (as on macOS) so users don't need libgfortran5.
  # libgfortran.a from gcc-toolset is not -fPIC, so it can't go into OpenSeesPy.so; shared libs keep
