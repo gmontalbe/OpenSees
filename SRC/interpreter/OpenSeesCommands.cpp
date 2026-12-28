@@ -41,6 +41,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 //
 
 #include "OpenSeesCommands.h"
+#include <stdio.h>
 #include <string>
 #include <OPS_Globals.h>
 #include <elementAPI.h>
@@ -203,8 +204,9 @@ OpenSeesCommands::~OpenSeesCommands()
         delete [] theChannels;
     }
     if (theMachineBroker != 0) {
-        // called in cleanup function, opserr not working
-	std::cerr << "Process "<<theMachineBroker->getPID() << " Terminating\n";
+        // called in cleanup function, opserr not working. Nor is std::cerr in Python, if
+        // another module has loaded its own C++ library: it crashes
+	fprintf(stderr, "Process %d Terminating\n", theMachineBroker->getPID());
 	theMachineBroker->shutdown();
 	delete theMachineBroker;
     }
