@@ -612,9 +612,17 @@ IncrementalIntegrator::addModalDampingMatrix(const Vector *modalDampingValues) {
       }
     }
     
-    if (zeroCol == false)
-      theSOE->addColA(*dampingForces, dof, 1.0);
-
+    // systems that cannot store a full column (all the sparse ones) do not
+    // implement addColA(): stop here, forming the other columns is of no use
+    if (zeroCol == false && theSOE->addColA(*dampingForces, dof, 1.0) < 0) {
+      static bool warned = false;
+      if (warned == false) {
+	opserr << "WARNING modalDamping - this system of equations cannot store the modal damping matrix, ";
+	opserr << "it is left out of the tangent; the damping forces are applied (same as modalDampingQ)\n";
+	warned = true;
+      }
+      return res;
+    }
   }
   return res;
 }
