@@ -29,6 +29,7 @@
 
 #include <ArpackSOE.h>
 #include <ArpackSolver.h>
+#include <BlockEigenSolver.h>
 #include <Matrix.h>
 #include <Graph.h>
 #include <Vertex.h>
@@ -50,6 +51,33 @@ ArpackSOE::ArpackSOE(double s)
   ArpackSolver *theSolvr = new ArpackSolver();
   this->setSolver(*theSolvr);
   theSolvr->setEigenSOE(*this);
+}
+
+
+int
+ArpackSOE::setWarmStart(bool warmStart)
+{
+  EigenSolver *theOldSolver = this->getSolver();
+  bool isWarmStart = theOldSolver != 0 &&
+    theOldSolver->getClassTag() == EigenSOLVER_TAGS_BlockEigenSolver;
+
+  if (warmStart == isWarmStart)
+    return 0;
+
+  // the old one first: ArpackSolver has a work area that belongs to the class
+  delete theOldSolver;
+
+  if (warmStart == true) {
+    BlockEigenSolver *theSolvr = new BlockEigenSolver();
+    this->setSolver(*theSolvr);
+    theSolvr->setEigenSOE(*this);
+  } else {
+    ArpackSolver *theSolvr = new ArpackSolver();
+    this->setSolver(*theSolvr);
+    theSolvr->setEigenSOE(*this);
+  }
+
+  return this->getSolver()->setSize();
 }
 
 

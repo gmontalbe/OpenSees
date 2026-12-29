@@ -271,6 +271,7 @@ LAW_LIBS = $(FE)/system_of_eqn/linearSOE/sparseSYM/SymSparseLinSOE.o \
 	$(FE)/system_of_eqn/eigenSOE/EigenSolver.o \
 	$(FE)/system_of_eqn/eigenSOE/ArpackSOE.o \
 	$(FE)/system_of_eqn/eigenSOE/ArpackSolver.o \
+	$(FE)/system_of_eqn/eigenSOE/BlockEigenSolver.o \
 	$(FE)/system_of_eqn/eigenSOE/SymBandEigenSOE.o \
 	$(FE)/system_of_eqn/eigenSOE/SymBandEigenSolver.o \
 	$(FE)/analysis/analysis/EigenAnalysis.o \

@@ -265,7 +265,7 @@ OpenSeesCommands::setSOE(LinearSOE* soe)
 int
 OpenSeesCommands::eigen(int typeSolver, double shift,
 			bool generalizedAlgo, bool findSmallest,
-            EigenSOE *providedEigenSOE)
+            EigenSOE *providedEigenSOE, bool warmStart)
 {
     //
     // create a transient analysis if no analysis exists
@@ -354,6 +354,11 @@ OpenSeesCommands::eigen(int typeSolver, double shift,
             eigenSOEUpdated = true;
         }
     }
+
+    if (theEigenSOE != 0 && theEigenSOE->getClassTag() == EigenSOE_TAGS_ArpackSOE)
+        ((ArpackSOE *)theEigenSOE)->setWarmStart(warmStart);
+    else if (warmStart == true)
+        opserr << "WARNING eigen - option -warmStart is ignored, it is only for the default eigen solver\n";
 
     //
     // set the eigen soe in the system if reassigned/created
@@ -2152,6 +2157,7 @@ int OPS_eigenAnalysis()
     // Check type of eigenvalue analysis
     bool pythonSparseEigen = false;
     EigenSOE *providedEigenSOE = 0;
+    bool warmStart = false;
 
     while (OPS_GetNumRemainingInputArgs() > 1) {
 
@@ -2169,6 +2175,10 @@ int OPS_eigenAnalysis()
 
 	else if ((strcmp(type,"-findLargest") == 0))
 	    findSmallest = false;
+
+	// start from the modes of the previous call, if the model is still the same
+	else if ((strcmp(type,"-warmStart") == 0))
+	    warmStart = true;
 
 	else if ((strcmp(type,"genBandArpack") == 0) ||
 		 (strcmp(type,"-genBandArpack") == 0) ||
@@ -2236,7 +2246,7 @@ int OPS_eigenAnalysis()
     }
 
     // set eigen soe
-    if (cmds->eigen(typeSolver,shift,generalizedAlgo,findSmallest, providedEigenSOE) < 0) {
+    if (cmds->eigen(typeSolver,shift,generalizedAlgo,findSmallest, providedEigenSOE, warmStart) < 0) {
 	opserr<<"WANRING failed to do eigen analysis\n";
 	return -1;
     }

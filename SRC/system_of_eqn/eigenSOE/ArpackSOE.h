@@ -58,6 +58,9 @@ class ArpackSOE : public EigenSOE
     void zeroM(void);
 
     double getShift(void);
+
+    // start each analysis from the modes of the one before (BlockEigenSolver instead of ArpackSolver)
+    int setWarmStart(bool warmStart);
     
     int sendSelf(int commitTag, Channel &theChannel);
     int recvSelf(int commitTag, Channel &theChannel, FEM_ObjectBroker &theBroker);
@@ -65,6 +68,8 @@ class ArpackSOE : public EigenSOE
     friend class ArpackSolver;
 
 	int checkSameInt(int);
+
+    friend class BlockEigenSolver;
 
   protected:
     
