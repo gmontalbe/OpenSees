@@ -69,6 +69,34 @@ LinearSOE::solve(void)
 }
 
 int
+LinearSOE::solveBlock(double *B, int numCols)
+{
+  // one by one. All columns, also after an error: in parallel each process has to take part in each of them
+  int n = this->getNumEqn();
+  int result = 0;
+
+  for (int j=0; j<numCols; j++) {
+    if (B == 0)
+      this->zeroB();
+    else {
+      Vector b(&B[(size_t)j*n], n);
+      this->setB(b);
+    }
+
+    int res = this->solve();
+    if (res < 0)
+      result = res;
+
+    if (B != 0 && res >= 0) {
+      Vector x(&B[(size_t)j*n], n);
+      x = this->getX();
+    }
+  }
+
+  return result;
+}
+
+int
 LinearSOE::formAp(const Vector &p, Vector &Ap)
 {
   return 0;

@@ -189,15 +189,13 @@ MumpsParallelSolver::initializeMumps()
 }
 
 int
-MumpsParallelSolver::solveAfterInitialization(void)
+MumpsParallelSolver::solveAfterInitialization(double *rhs, int numRhs)
 {
   int n = theMumpsSOE->size;
   int nnz = theMumpsSOE->nnz;
   int *rowA = theMumpsSOE->rowA;
   int *colA = theMumpsSOE->colA;
   double *A = theMumpsSOE->A;
-  double *X = theMumpsSOE->X;
-  double *B = theMumpsSOE->B;
 
   // parallel solver; distributed i/p matrix A
   id.ICNTL(5)=0; id.ICNTL(18)=3; 
@@ -218,10 +216,9 @@ MumpsParallelSolver::solveAfterInitialization(void)
   
   if (rank == 0) {
     id.n   = n; 
-    for (int i=0; i<n; i++) {
-      X[i] = B[i];
-    }
-    id.rhs = X;
+    id.rhs = rhs;
+    id.nrhs = numRhs;
+    id.lrhs = n;
   } 
 
   // factor the matrix
@@ -295,11 +292,26 @@ int
 MumpsParallelSolver::solve(void)
 {
 	int initializationResult = initializeMumps();
-
-	if (initializationResult == 0)
-		return solveAfterInitialization();
-	else
+	if (initializationResult != 0)
 		return initializationResult;
+
+	double *X = theMumpsSOE->X;
+	if (rank == 0) {
+		const double *B = theMumpsSOE->B;
+		for (int i=0; i<theMumpsSOE->size; i++)
+			X[i] = B[i];
+	}
+	return solveAfterInitialization(X, 1);
+}
+
+int
+MumpsParallelSolver::solveBlock(double *B, int numCols)
+{
+	int initializationResult = initializeMumps();
+	if (initializationResult != 0)
+		return initializationResult;
+
+	return solveAfterInitialization(B, numCols);
 }
 
 int

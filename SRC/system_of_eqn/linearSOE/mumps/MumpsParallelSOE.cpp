@@ -371,6 +371,18 @@ MumpsParallelSOE::solve(void)
 
 
 
+// all columns in one call. MUMPS takes them from process 0 and leaves the solution there
+int
+MumpsParallelSOE::solveBlock(double *rhs, int numCols)
+{
+  MumpsParallelSolver *theMumpsSolver = (MumpsParallelSolver *)this->getSolver();
+  if (theMumpsSolver == 0)
+    return -1;
+
+  return theMumpsSolver->solveBlock(rhs, numCols);
+}
+
+
 int 
 MumpsParallelSOE::addB(const Vector &v, const ID &id, double fact)
 {

@@ -65,6 +65,7 @@ class MumpsParallelSolver : public LinearSOESolver
   virtual ~MumpsParallelSolver();
   
   int solve(void);
+  int solveBlock(double *B, int numCols);
   int setSize(void);
   
   int sendSelf(int commitTag, Channel &theChannel);
@@ -77,7 +78,7 @@ class MumpsParallelSolver : public LinearSOESolver
  private:
 
   int initializeMumps(void);
-  int solveAfterInitialization(void);
+  int solveAfterInitialization(double *rhs, int numRhs);
 
   bool init;
   MumpsParallelSOE *theMumpsSOE;
