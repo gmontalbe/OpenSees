@@ -63,6 +63,7 @@
 #define EigenSOLVER_TAGS_SymmGeneralizedEigenSolver  7
 #define EigenSOLVER_TAGS_SparsePythonCompressedEigenSolver  8
 #define EigenSOLVER_TAGS_SparsePythonCOOEigenSolver  9
+#define EigenSOLVER_TAGS_BlockEigenSolver  10
 
 #define EigenALGORITHM_TAGS_Frequency 1
 #define EigenALGORITHM_TAGS_Standard  2

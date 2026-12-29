@@ -158,7 +158,7 @@ public:
     void wipe();
     int eigen(int typeSolver, double shift,
 	      bool generalizedAlgo, bool findSmallest,
-              EigenSOE *providedEigenSOE = nullptr);
+              EigenSOE *providedEigenSOE = nullptr, bool warmStart = false);
 
 private:
 

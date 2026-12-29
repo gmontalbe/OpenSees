@@ -4,6 +4,7 @@ OBJS       = EigenSOE.o \
 	EigenSolver.o \
 	ArpackSOE.o \
 	ArpackSolver.o \
+	BlockEigenSolver.o \
 	SymBandEigenSOE.o \
 	SymBandEigenSolver.o \
 	FullGenEigenSOE.o \

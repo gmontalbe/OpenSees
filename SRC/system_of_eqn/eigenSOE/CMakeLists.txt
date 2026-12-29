@@ -8,6 +8,7 @@ target_sources(OPS_SysOfEqn
     PRIVATE
         ArpackSOE.cpp
         ArpackSolver.cpp
+        BlockEigenSolver.cpp
         EigenSOE.cpp
         EigenSolver.cpp
         FullGenEigenSOE.cpp
@@ -19,6 +20,7 @@ target_sources(OPS_SysOfEqn
     PUBLIC
         ArpackSOE.h
         ArpackSolver.h
+        BlockEigenSolver.h
         EigenSOE.h
         EigenSolver.h
         FullGenEigenSOE.h

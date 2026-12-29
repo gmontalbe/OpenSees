@@ -58,6 +58,10 @@ class LinearSOE : public MovableObject
     virtual ~LinearSOE();
 
     virtual int solve(void);    
+
+    // solve for several right-hand sides, the columns of B (numEqn x numCols), and replace
+    // them by the solutions. In parallel process 0 gives B, the others call it with 0
+    virtual int solveBlock(double *B, int numCols);
     virtual int setLinks(AnalysisModel &theModel);    
 
     // pure virtual functions
