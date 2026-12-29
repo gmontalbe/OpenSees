@@ -358,6 +358,14 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
       opserr << "ArpackSolver::No Shifts could be applied during implicit,";
       opserr << "Arnoldi update, try increasing NCV." << endln;
     }
+
+    // the eigenvalues and eigenvectors of the modes that did not converge are undefined
+    if (iparam[4] < nev) {
+      opserr << "ArpackSolver::solve - only " << iparam[4] << " of " << nev;
+      opserr << " modes converged" << endln;
+      numMode = 0;
+      return -1;
+    }
     
     double sigma = shift;
     if (iparam[4] > 0) {
